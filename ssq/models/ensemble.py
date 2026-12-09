@@ -2,6 +2,16 @@ import numpy as np
 from ..config import RED_MAX, BLUE_MAX
 
 
+def _has_arithmetic_pattern(reds: list[int]) -> bool:
+    """是否存在3项及以上等差数列（彩民偏好的规律形态）"""
+    rs = set(reds)
+    for a in reds:
+        for step in range(1, 17):
+            if a + step in rs and a + 2 * step in rs:
+                return True
+    return False
+
+
 class EnsembleModel:
     """多模型加权融合"""
 
@@ -114,8 +124,13 @@ class EnsembleModel:
                     break
             if red_b is None:
                 red_b = _sample_constrained_red(1) or sorted(int(r + 1) for r in sorted_red[:RED_COUNT])
-            blue_b_candidates = sorted_blue[:4]
-            blue_b = int(np.random.choice(blue_b_candidates)) + 1
+            # 排除方案A的蓝球，保证三组号码不重复押同一个数
+            blue_b_candidates = [x for x in sorted_blue[:5] if x != sorted_blue[0]][:4]
+            if not len(blue_b_candidates):
+                blue_b_candidates = list(sorted_blue[:4])
+            _bp = blue_probs[blue_b_candidates]
+            _bp = _bp / _bp.sum()
+            blue_b = int(np.random.choice(blue_b_candidates, p=_bp)) + 1
             conf_b = float(red_probs[sorted_red[:4]].mean() * 100 * 4 +
                           red_probs[[r - 1 for r in red_b]].mean() * 100 * 2) / RED_COUNT * 1.5
             recommendations.append({
@@ -141,12 +156,56 @@ class EnsembleModel:
                         break
             if red_c is None:
                 red_c = _sample_constrained_red(2) or sorted(int(r + 1) for r in sorted_red[:RED_COUNT])
-            blue_c = int(np.random.choice(sorted_blue[:6])) + 1
+            # 排除方案A、B已用的蓝球
+            _excl = {int(sorted_blue[0]), int(blue_b) - 1}
+            blue_c_candidates = [x for x in sorted_blue[:8] if x not in _excl][:6]
+            if not len(blue_c_candidates):
+                blue_c_candidates = list(sorted_blue[:6])
+            _cp = blue_probs[blue_c_candidates]
+            _cp = _cp / _cp.sum()
+            blue_c = int(np.random.choice(blue_c_candidates, p=_cp)) + 1
             conf_c = float(red_probs[[r - 1 for r in red_c]].mean() * 100 * RED_COUNT) * 0.7
             recommendations.append({
                 "red": red_c,
                 "blue": blue_c,
                 "confidence": max(min(conf_c, 70), 30),
+            })
+
+        if n_sets >= 4:
+            # 方案D: 避热型 - 不为提高命中（概率不变），为降低撞奖分摊：
+            # 彩民集中选生日号（1-12月份、1-31日号）、低和值、规律形态，避开这些选中后分得更多
+            rng = np.random.default_rng(seed=np.random.randint(0, 1_000_000))
+            pool = sorted_red[:15]
+            pool_probs = red_probs[pool]
+            pool_probs = pool_probs / pool_probs.sum()
+            red_d = None
+            for _ in range(2000):
+                picks = rng.choice(pool, size=RED_COUNT, replace=False, p=pool_probs)
+                combo = sorted(int(r + 1) for r in picks)
+                small = sum(1 for r in combo if r <= 12)
+                if small <= 2 and sum(combo) >= 95 and not _has_arithmetic_pattern(combo):
+                    red_d = combo
+                    break
+            if red_d is None:
+                # top15 池可能无解（如概率集中在小号），退到全号码按避热约束采样
+                for _ in range(2000):
+                    picks = rng.choice(RED_MAX, size=RED_COUNT, replace=False)
+                    combo = sorted(int(r + 1) for r in picks)
+                    small = sum(1 for r in combo if r <= 12)
+                    if small <= 2 and sum(combo) >= 95 and not _has_arithmetic_pattern(combo):
+                        red_d = combo
+                        break
+            if red_d is None:
+                red_d = _sample_constrained_red(3) or sorted(int(r + 1) for r in sorted_red[:RED_COUNT])
+            # 蓝球：月份号1-12被选最多，优先取13-16内模型概率最高的
+            high_blue = [b for b in sorted_blue if b + 1 >= 13]
+            blue_d = int(high_blue[0]) + 1 if high_blue else int(sorted_blue[0]) + 1
+            conf_d = float(red_probs[[r - 1 for r in red_d]].mean() * 100 * RED_COUNT) * 0.6
+            recommendations.append({
+                "red": red_d,
+                "blue": blue_d,
+                "confidence": max(min(conf_d, 60), 20),
+                "style": "避热型",
             })
 
         return recommendations

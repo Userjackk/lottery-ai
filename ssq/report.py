@@ -100,11 +100,12 @@ def format_predictions(predictions: list[dict], draw_no: str = "") -> str:
     if not predictions:
         return "预测失败，请先训练模型: python main.py train"
 
-    style_names = {0: "稳健型", 1: "均衡型", 2: "搏冷型"}
+    style_names = {0: "稳健型", 1: "均衡型", 2: "搏冷型", 3: "避热型"}
     style_reasons = {
         0: "高频热号为主 + 遗漏回补",
         1: "热冷搭配 + 区间均衡",
         2: "遗漏回补 + 逆势搏冷",
+        3: "避开生日号/低和值/规律形态，降低撞奖分摊",
     }
 
     lines = [

@@ -85,7 +85,7 @@ def status():
 
 
 @cli.command()
-@click.option("--count", default=1, help="生成N组推荐（默认1组）")
+@click.option("--count", default=1, help="生成N组推荐（1-4，风格：稳健/均衡/搏冷/避热）")
 @click.option("--no-train", is_flag=True, help="跳过自动训练")
 @click.option("--weights", default=None, help="模型权重，格式: baseline=0.2,xgboost=0.6,lstm=0.2")
 def predict(count, no_train, weights):

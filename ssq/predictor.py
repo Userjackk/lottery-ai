@@ -23,6 +23,7 @@ class Predictor:
         self.ensemble = EnsembleModel(weights)
         self._trained = False
         self._feat_cache = {}  # 特征缓存
+        self.last_backtest = None  # 最近一次回测指标（训练时写入）
 
     def _get_features(self):
         """获取特征矩阵（带缓存）"""
@@ -148,6 +149,18 @@ class Predictor:
         print(f"  红球平均命中: {red_hits.mean():.2f}/6 (理论期望: {6*6/33:.2f})")
         print(f"  蓝球命中率: {blue_hits.mean()*100:.1f}% (理论期望: {100/16:.1f}%)")
         print()
+
+        self.last_backtest = {
+            "window": len(X_test),
+            "red_avg_hits": round(float(red_hits.mean()), 2),
+            "red_expected": round(6 * 6 / 33, 2),
+            "red_dist": {str(k): int(np.sum(red_hits == k)) for k in range(0, 3)},
+            "red_3plus": int(np.sum(red_hits >= 3)),
+            "blue_hit_rate": round(float(blue_hits.mean()) * 100, 1),
+            "blue_expected": round(100 / 16, 1),
+            "trained_on": self.draws[-1]["draw_no"],
+        }
+        return self.last_backtest
 
     def _collect_predictions(self, X_next: np.ndarray) -> dict:
         """收集各模型预测概率；LSTM 不可用（未训练/torch缺失）时排除，不让 uniform 稀释融合"""

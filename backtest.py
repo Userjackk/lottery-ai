@@ -164,6 +164,19 @@ def walk_forward_backtest(draws: list[dict], start: int = 100, end: int = None,
     blue_diff = blue_hits/total*100 - random_results["avg_blue_pct"]
     print(f"  模型相对随机: 红球 {red_diff:+.2f}, 蓝球 {blue_diff:+.1f}%")
 
+    # 显著性检验：区分真提升与噪声
+    from ssq.significance import (
+        hypergeometric_pvalue, binomial_pvalue, permutation_pvalue, format_significance,
+    )
+    red_p = hypergeometric_pvalue(total, int(sum(r["red_hits"] for r in results)))
+    blue_p = binomial_pvalue(total, blue_hits)
+    perm_p = permutation_pvalue(
+        [set(r["pred_reds"]) for r in results],
+        [set(r["actual_reds"]) for r in results],
+        n_perm=10000, seed=42,
+    )
+    print(format_significance(red_p, blue_p, perm_p, total))
+
     # 导出各模型逐期概率（供离线调融合权重）
     if dump_path:
         # 概率 None 的模型填 0，另存 mask
