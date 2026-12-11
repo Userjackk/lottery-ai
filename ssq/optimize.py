@@ -149,7 +149,7 @@ def run(window: int = 150, apply: bool = False) -> dict:
 
 
 def format_report(report: dict) -> str:
-    lines = [f"候选评估（窗口 {report['window']} 期，配对符号置换检验，p<{GATE_P}）",
+    lines = [f"候选评估（窗口 {report['window']} 期，配对符号置换检验，Bonferroni 校正后 p<{GATE_ALPHA:.4f}）",
              "  候选            红球效应   红p     蓝球效应   蓝p"]
     for r in report["results"]:
         g = r["gate"]
