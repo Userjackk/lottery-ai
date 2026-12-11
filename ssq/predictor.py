@@ -181,20 +181,34 @@ class Predictor:
 
         return predictions
 
-    def predict(self, n: int = 3) -> list[dict]:
-        """生成n组推荐号码"""
+    def predict_detail(self, n: int = 1) -> dict:
+        """生成推荐及完整概率明细（models 供台账与复盘使用）"""
         if not self._trained:
             raise RuntimeError("模型未训练，请先调用 train() 或 load_or_train()")
 
-        # 下一期特征
         X_next = build_next_features(self.draws)
-
-        # 获取各模型预测并融合
         predictions = self._collect_predictions(X_next)
         red_final, blue_final = self.ensemble.combine(predictions)
+        recs = self.ensemble.generate_recommendations(red_final, blue_final, n_sets=n)
+        styles = ["稳健型", "均衡型", "搏冷型", "避热型"]
+        for i, rec in enumerate(recs):
+            rec.setdefault("style", styles[i] if i < len(styles) else f"方案{i + 1}")
 
-        # 生成推荐
-        return self.ensemble.generate_recommendations(red_final, blue_final, n_sets=n)
+        return {
+            "models": {
+                name: {"red": [float(x) for x in red], "blue": [float(x) for x in blue]}
+                for name, (red, blue) in predictions.items()
+            },
+            "fused": {
+                "red": [float(x) for x in red_final],
+                "blue": [float(x) for x in blue_final],
+            },
+            "recommendations": recs,
+        }
+
+    def predict(self, n: int = 3) -> list[dict]:
+        """生成n组推荐号码"""
+        return self.predict_detail(n)["recommendations"]
 
     def tune(self, n_trials: int = 50) -> dict:
         """用 Optuna 搜索 XGBoost 最优超参数"""

@@ -116,16 +116,27 @@ def predict(count, no_train, weights):
                 w[k.strip()] = float(v)
 
         from ssq.predictor import Predictor
+        from ssq import review
         if not no_train:
             click.echo("正在加载/训练模型...")
         p = Predictor(draws, weights=w)
         p.load_or_train()
-        preds = p.predict(n=count)
+        reviewed = review.review_pending(draws)
+        if reviewed:
+            click.echo(f"已复盘 {reviewed} 期预测")
+        detail = p.predict_detail(n=count)
+        preds = detail["recommendations"]
         next_no = get_next_draw_number()
         if count == 1:
             click.echo(rpt.format_prediction_single(preds[0], next_no))
         else:
             click.echo(rpt.format_predictions(preds, next_no))
+        review.save_prediction(next_no, "live", {
+            "weights": p.ensemble.weights,
+            "blue_weights": p.ensemble.blue_weights,
+            "trained_on": draws[-1]["draw_no"],
+        }, detail)
+        click.echo(f"已记录预测台账（目标第 {next_no} 期）")
     except Exception as e:
         _handle_error(e)
 

@@ -139,3 +139,16 @@ def get_prediction_rows(limit: int = 500) -> list[dict]:
             "SELECT * FROM predictions ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def review_pending(draws: list[dict]) -> int:
+    """对已有开奖结果的台账行计算复盘，返回复盘行数"""
+    by_no = {d["draw_no"]: d for d in draws}
+    reviewed = 0
+    for row in get_unreviewed_predictions():
+        draw = by_no.get(row["draw_no"])
+        if not draw:
+            continue
+        save_review(row["id"], build_review(row, draw))
+        reviewed += 1
+    return reviewed
