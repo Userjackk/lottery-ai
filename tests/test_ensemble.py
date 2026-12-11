@@ -40,3 +40,11 @@ def test_ensemble_recommendations_range():
             assert all(1 <= r <= 33 for r in rec["red"]), f"红球超出范围: {rec['red']}"
             assert 1 <= rec["blue"] <= 16, f"蓝球超出范围: {rec['blue']}"
 
+
+
+def test_single_pick_ties_are_deterministic():
+    """并列概率下 TOP6 按号码升序、蓝球取最小号，复盘与出注同口径"""
+    ens = EnsembleModel()
+    recs = ens.generate_recommendations(np.full(33, 1 / 33), np.full(16, 1 / 16), n_sets=1)
+    assert recs[0]["red"] == [1, 2, 3, 4, 5, 6]
+    assert recs[0]["blue"] == 1

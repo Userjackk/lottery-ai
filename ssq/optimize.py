@@ -23,6 +23,9 @@ CANDIDATES = [
      {"baseline": 1.0, "xgboost": 0.0, "lstm": 0.0}),
 ]
 
+# 多重比较校正：每个候选在红/蓝两维各做一次检验
+GATE_ALPHA = GATE_P / (len(CANDIDATES) * 2)
+
 
 def sign_permutation_pvalue(diffs, n_perm: int = 10000, seed: int = 42) -> float:
     """单侧符号置换检验：P(置换均值 >= 观测均值)"""
@@ -44,7 +47,7 @@ def _judge(base, cand):
     if mean <= 0:
         return None
     p = sign_permutation_pvalue(diffs)
-    if p >= GATE_P:
+    if p >= GATE_ALPHA:
         return None
     return {"effect": round(mean, 4), "p": round(p, 4)}
 
@@ -55,34 +58,32 @@ def gate_dimension(incumbent: tuple, candidate: tuple) -> dict:
             "blue": _judge(incumbent[1], candidate[1])}
 
 
+def fuse_model_probs(probs_t, mask_t, weights) -> np.ndarray:
+    """单期融合：逐模型按自身概率和归一化后加权，与 EnsembleModel.combine 同语义"""
+    vals = np.where(mask_t[:, None], probs_t, 0.0)
+    totals = vals.sum(axis=1, keepdims=True)
+    norm = vals / np.clip(totals, 1e-10, None)
+    fused = (weights[:, None] * norm).sum(axis=0)
+    s = fused.sum()
+    return fused / s if s > 0 else fused
+
+
 def score_weights(names, red, red_mask, blue, blue_mask,
                   actual_red, actual_blue, red_w, blue_w):
     """在回测 dump 上按给定权重逐期评分，返回 (红命中列表, 蓝命中列表)"""
-    from tune_weights import _normalize
-
-    red_n = _normalize(red, red_mask)
-    blue_n = _normalize(blue, blue_mask)
     rw = np.array([red_w.get(n, 0.0) for n in names])
     bw = np.array([blue_w.get(n, 0.0) for n in names])
 
     red_hits, blue_hits = [], []
     for t in range(len(actual_red)):
-        m = red_mask[t] & (rw > 0)
-        p = (rw[:, None] * red_n[t] * m[:, None]).sum(axis=0)
-        total = p.sum()
-        if total <= 0:
-            red_hits.append(0)
-        else:
-            p = p / total
-            top6 = np.argsort(p)[-RED_TOP:]
-            red_hits.append(int(actual_red[t][top6].astype(bool).sum()))
+        p = fuse_model_probs(red[t], red_mask[t] & (rw > 0), rw)
+        # 并列时按号码升序，与生产取注/复盘同口径
+        top6 = np.lexsort((np.arange(p.size), -p))[:RED_TOP]
+        red_hits.append(int(actual_red[t][top6].astype(bool).sum()))
 
-        mb = blue_mask[t] & (bw > 0)
-        pb = (bw[:, None] * blue_n[t] * mb[:, None]).sum(axis=0)
-        if pb.sum() <= 0:
-            blue_hits.append(0)
-        else:
-            blue_hits.append(1 if int(np.argmax(pb)) + 1 == actual_blue[t] else 0)
+        pb = fuse_model_probs(blue[t], blue_mask[t] & (bw > 0), bw)
+        pred = int(np.argmax(pb)) + 1
+        blue_hits.append(1 if pred == actual_blue[t] else 0)
     return red_hits, blue_hits
 
 

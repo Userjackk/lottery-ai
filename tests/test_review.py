@@ -70,3 +70,13 @@ def test_fixture_cases():
         out = evaluate_pick(red, blue, set(case["actual"]["red"]), case["actual"]["blue"])
         assert out["red_hits"] == case["expected_red_hits"]
         assert out["blue_hit"] == case["expected_blue_hit"]
+
+
+def test_blue_rank_is_actual_blue_position():
+    blue = np.full(16, 0.01)
+    blue[0] = 0.9
+    blue[6] = 0.5
+    out = evaluate_pick(np.full(33, 1 / 33), blue, {1}, 7)
+    assert out["blue"] == 1
+    assert out["blue_hit"] is False
+    assert out["blue_rank"] == 2

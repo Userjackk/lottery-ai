@@ -40,7 +40,9 @@ def evaluate_pick(red, blue, actual_red: set[int], actual_blue: int) -> dict:
     if blue.size:
         blue_ranks = number_ranks(blue)
         pred_blue = int(np.argmax(blue)) + 1
-        blue_rank = blue_ranks[pred_blue - 1]
+        # 归因看的是「实际开出蓝球排第几」，不是预测蓝球（恒为第1）
+        blue_rank = (blue_ranks[int(actual_blue) - 1]
+                     if 1 <= int(actual_blue) <= blue.size else 0)
     else:
         pred_blue, blue_rank = None, 0
 

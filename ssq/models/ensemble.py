@@ -78,8 +78,9 @@ class EnsembleModel:
 
         cf = ConstraintFilter(draws or [])
         recommendations = []
-        sorted_red = np.argsort(red_probs)[::-1]
-        sorted_blue = np.argsort(blue_probs)[::-1]
+        # 并列时按号码升序排序，保证出注与复盘归因同口径、可复现
+        sorted_red = np.array(sorted(range(RED_MAX), key=lambda i: (-red_probs[i], i)))
+        sorted_blue = np.array(sorted(range(BLUE_MAX), key=lambda i: (-blue_probs[i], i)))
 
         # 工具函数：按概率加权采样满足约束的红球组合
         def _sample_constrained_red(seed_offset: int = 0) -> list[int] | None:
