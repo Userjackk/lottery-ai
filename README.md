@@ -2,6 +2,10 @@
 
 基于机器学习的双色球号码预测工具，自动采集历史数据、统计分析、多模型融合预测。
 
+## 线上版本
+
+- Cloudflare Worker 全托管版 <https://white-dawn-6c76.designlk777.workers.dev>，代码在 `../cf-worker`（2026-12-10 上线，运行期不依赖本机）。
+
 ## 快速开始
 
 ```bash
