@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS optimization_runs (
 
 ```
 red_rank(n)  = 1 + count{ m : p[m] > p[n] }
-blue_rank(n) = 1 + count{ m : p[m] > p[n] }
+blue_rank(n) = 1 + count{ m : p[m] > p[n] }   # 归因取实际开出蓝球的名次
 ```
 
 每行 `review` JSON：
@@ -157,7 +157,7 @@ blue_rank(n) = 1 + count{ m : p[m] > p[n] }
 - **一次回测，离线评估**：用 `backtest` 的滚动前进路径（含 LSTM，`--dump` 已有逐期逐模型概率）生成一份概率 dump；所有候选在该 dump 上**按权重重新融合**，不重复训练。
 - **候选**：incumbent（读 `data/tuning.json`，无则默认 .25/.45/.30，蓝球 XGB 0）、no_lstm、xgb_heavy、baseline_heavy。删去 `no_constraints`——它不影响融合 TOP6/蓝球，按本守门指标恒为 0 差异，没有意义。
 - **门禁指标**：融合 TOP6 红球命中 + 蓝球 argmax 命中，逐期与 incumbent 配对。
-- **采纳条件**：某一维度平均命中差 > 0 且配对置换检验 p < 0.05。**按维度分别采纳**：只有蓝球过线就只写蓝球权重，红球不动。都不过线 → 输出「无改进，不采纳」并记录到 `optimization_runs`。
+- **采纳条件**：某一维度平均命中差 > 0 且配对置换检验 p < 0.05/(候选数×2)（Bonferroni 多重比较校正）。**按维度分别采纳**：只有蓝球过线就只写蓝球权重，红球不动。都不过线 → 输出「无改进，不采纳」并记录到 `optimization_runs`。
 - **生效优先级**：`predict --weights` 显式参数 > `data/tuning.json` > 内置默认。台账 `config` 记录本次实际使用的权重。
 
 ## 线上设计（cf-worker）
@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS tuning_log (
 
 - **样本**：已复盘且 `pred_probs_history` 完整的期数。少于 60 期 → 不调，`/api/stats` 显示「样本不足（N/60），当前权重保持不变」。
 - **候选**：在已存的两路原始概率上重算融合，网格评估 baseline/gbdt 权重（红、蓝独立：各 0/0.1/…/1），逐期与当前权重配对。
-- **采纳**：某维度平均命中差 > 0 且配对置换检验 p < 0.05，才写入 `config('fusion')`，并记录 `tuning_log`；否则记「无改进」。
+- **采纳**：某维度平均命中差 > 0 且配对置换检验 p < 0.05/22（11 个网格点 × 红蓝两维，Bonferroni 校正），才写入 `config('fusion')`，并记录 `tuning_log`；否则记「无改进」。
 - **生效**：`ensurePrediction` 从 `config` 表读权重（无则用常量默认），只影响之后生成的预测，不改写历史。
 - 说明：这是**离线重加权**，不是重训。历史期概率是开奖前锁定的，无泄漏。它只能优化两路融合比例。
 
@@ -262,5 +262,5 @@ Worker（node --test，新增 `test/review.test.mjs`、`test/tune.test.mjs`）�
 ## 留给实现者的
 
 - 复盘 JSON 字段命名可微调；名次公式与归类阈值（TOP6 切线、rank>12 冷门）固定。
-- 候选清单可增删；守门判据（配对检验、p<0.05、效应为正、按维度采纳、样本阈值 60）固定。
+- 候选清单可增删；守门判据（配对检验、Bonferroni 校正后 p<α、效应为正、按维度采纳、样本阈值 60）固定。
 - `pred_probs_history` 与 predictions 同事务写入的具体写法由实现者定。
