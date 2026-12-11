@@ -128,6 +128,23 @@ def stats(since, model):
 
 
 @cli.command()
+@click.option("--window", default=150, help="回测窗口期数（默认150）")
+@click.option("--apply", is_flag=True, help="通过守门才写入 data/tuning.json")
+def optimize(window, apply):
+    """候选权重评估与显著性守门"""
+    try:
+        init_db()
+        from ssq import optimize as opt
+        click.echo(f"正在滚动回测最近 {window} 期（含 LSTM，可能较慢）...")
+        report = opt.run(window=window, apply=apply)
+        click.echo(opt.format_report(report))
+        if apply and report["adopted"]:
+            click.echo("已写入 data/tuning.json")
+    except Exception as e:
+        _handle_error(e)
+
+
+@cli.command()
 @click.option("--count", default=1, help="生成N组推荐（1-4，风格：稳健/均衡/搏冷/避热）")
 @click.option("--no-train", is_flag=True, help="跳过自动训练")
 @click.option("--weights", default=None, help="模型权重，格式: baseline=0.2,xgboost=0.6,lstm=0.2")
