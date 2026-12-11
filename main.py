@@ -85,6 +85,26 @@ def status():
 
 
 @cli.command()
+@click.option("--since", default=None, help="只统计该期号及之后（如 2026150）")
+@click.option("--model", default="fused", help="统计口径: fused/baseline/xgboost/lstm")
+def stats(since, model):
+    """查看预测复盘统计与显著性"""
+    try:
+        init_db()
+        from ssq import review
+        draws = get_all_draws()
+        if not draws:
+            click.echo("暂无数据，请先运行: python main.py init")
+            return
+        review.review_pending(draws)
+        out = review.aggregate_stats(review.get_prediction_rows(limit=2000),
+                                     since=since, model=model)
+        click.echo(review.format_stats(out, model=model))
+    except Exception as e:
+        _handle_error(e)
+
+
+@cli.command()
 @click.option("--count", default=1, help="生成N组推荐（1-4，风格：稳健/均衡/搏冷/避热）")
 @click.option("--no-train", is_flag=True, help="跳过自动训练")
 @click.option("--weights", default=None, help="模型权重，格式: baseline=0.2,xgboost=0.6,lstm=0.2")

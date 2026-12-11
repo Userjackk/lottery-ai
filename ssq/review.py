@@ -152,3 +152,103 @@ def review_pending(draws: list[dict]) -> int:
         save_review(row["id"], build_review(row, draw))
         reviewed += 1
     return reviewed
+
+
+def aggregate_stats(rows: list[dict], include_backfill: bool = False,
+                    since: str | None = None, model: str = "fused") -> dict:
+    """按期去重的汇总统计与相对随机的显著性检验"""
+    from .significance import hypergeometric_pvalue, binomial_pvalue, permutation_pvalue
+
+    parsed = []
+    for r in rows:
+        if not r.get("review"):
+            continue
+        if not include_backfill and r.get("source") != "live":
+            continue
+        if since and r["draw_no"] < since:
+            continue
+        parsed.append((r, json.loads(r["review"])))
+
+    latest = {}
+    for r, rev in parsed:
+        kept = latest.get(r["draw_no"])
+        if kept is None or r["id"] > kept[0]["id"]:
+            latest[r["draw_no"]] = (r, rev)
+    chosen = [latest[k] for k in sorted(latest)]
+
+    red_hits, blue_hits, pred_sets, actual_sets = [], [], [], []
+    for _, rev in chosen:
+        part = rev.get("fused") if model == "fused" else (rev.get("models") or {}).get(model)
+        if part is None:
+            continue
+        red_hits.append(int(part["red_hits"]))
+        blue_hits.append(1 if part["blue_hit"] else 0)
+        actual = rev.get("actual", {}).get("red") or []
+        if actual and part.get("top6_red"):
+            pred_sets.append(set(part["top6_red"]))
+            actual_sets.append(set(actual))
+
+    periods = len(chosen)
+    total_red = sum(red_hits)
+    total_blue = sum(blue_hits)
+    red_p = hypergeometric_pvalue(periods, total_red) if periods else 1.0
+    blue_p = binomial_pvalue(periods, total_blue) if periods else 1.0
+    perm_p = (permutation_pvalue(pred_sets, actual_sets, n_perm=5000, seed=42)
+              if pred_sets else 1.0)
+
+    models = {}
+    for _, rev in chosen:
+        for name, part in (rev.get("models") or {}).items():
+            m = models.setdefault(name, {"periods": 0, "red_total": 0, "blue_hits": 0})
+            m["periods"] += 1
+            m["red_total"] += int(part["red_hits"])
+            m["blue_hits"] += 1 if part["blue_hit"] else 0
+    for m in models.values():
+        m["avg_red"] = round(m["red_total"] / m["periods"], 3) if m["periods"] else 0.0
+        m["blue_rate"] = round(m["blue_hits"] / m["periods"] * 100, 1) if m["periods"] else 0.0
+
+    insufficient = periods < 30
+    if insufficient:
+        verdict = f"样本不足（{periods} 期），不作结论"
+    elif red_p < 0.05 or blue_p < 0.05:
+        verdict = f"显著优于随机（红 p={red_p:.4f}，蓝 p={blue_p:.4f}）"
+    else:
+        verdict = f"在噪声范围内（红 p={red_p:.4f}，蓝 p={blue_p:.4f}）"
+
+    dist = {}
+    for h in red_hits:
+        dist[str(h)] = dist.get(str(h), 0) + 1
+
+    return {
+        "periods": periods,
+        "raw_rows": len(parsed),
+        "avg_red": round(total_red / len(red_hits), 3) if red_hits else 0.0,
+        "red_dist": dict(sorted(dist.items(), key=lambda x: int(x[0]))),
+        "blue_rate": round(total_blue / len(blue_hits) * 100, 1) if blue_hits else 0.0,
+        "red_p": red_p,
+        "blue_p": blue_p,
+        "perm_p": perm_p,
+        "models": models,
+        "insufficient": insufficient,
+        "verdict": verdict,
+    }
+
+
+def format_stats(out: dict, model: str = "fused") -> str:
+    lines = [
+        "=" * 47,
+        "  预测复盘统计",
+        "=" * 47,
+        f"  期数: {out['periods']}（原始台账行 {out['raw_rows']}，已按期去重）",
+        f"  统计口径: {model}",
+        f"  红球平均命中: {out['avg_red']:.2f}/6（随机 1.09）",
+        f"  红球分布: {out['red_dist']}",
+        f"  蓝球命中率: {out['blue_rate']:.1f}%（随机 6.25%）",
+        f"  显著性: 红 p={out['red_p']:.4f}  蓝 p={out['blue_p']:.4f}  置换 p={out['perm_p']:.4f}",
+    ]
+    if out.get("models"):
+        lines.append("  各模型:")
+        for name, m in out["models"].items():
+            lines.append(f"    {name:10s} 红 {m['avg_red']:.2f}/6  蓝 {m['blue_rate']:.1f}%（{m['periods']} 期）")
+    lines.append(f"  结论: {out['verdict']}")
+    return "\n".join(lines)
