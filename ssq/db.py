@@ -38,6 +38,26 @@ def init_db():
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 pickle     BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS predictions (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                draw_no         TEXT NOT NULL,
+                created_at      TEXT NOT NULL,
+                source          TEXT NOT NULL DEFAULT 'live',
+                config          TEXT NOT NULL,
+                models          TEXT NOT NULL,
+                fused           TEXT NOT NULL,
+                recommendations TEXT NOT NULL,
+                review          TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_predictions_draw ON predictions(draw_no);
+            CREATE INDEX IF NOT EXISTS idx_predictions_source ON predictions(source);
+            CREATE TABLE IF NOT EXISTS optimization_runs (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                window     INTEGER NOT NULL,
+                candidates TEXT NOT NULL,
+                adopted    TEXT NOT NULL
+            );
         """)
 
 
