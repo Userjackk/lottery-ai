@@ -160,9 +160,12 @@ def predict(count, no_train, weights):
 
         from ssq.predictor import Predictor
         from ssq import review
+        from ssq.tuning import load_tuning, resolve_weights
         if not no_train:
             click.echo("正在加载/训练模型...")
-        p = Predictor(draws, weights=w)
+        red_w, blue_w = resolve_weights(w, load_tuning())
+        p = Predictor(draws, weights=red_w, blue_weights=blue_w)
+        click.echo(f"融合权重: 红 {red_w or '默认'} | 蓝 {blue_w or '默认'}")
         p.load_or_train()
         reviewed = review.review_pending(draws)
         if reviewed:

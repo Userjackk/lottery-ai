@@ -15,12 +15,13 @@ LSTM_CACHE_KEY = "lstm_v2"
 class Predictor:
     """预测编排器：加载数据 → 训练 → 预测 → 推荐"""
 
-    def __init__(self, draws: list[dict], weights: dict[str, float] = None):
+    def __init__(self, draws: list[dict], weights: dict[str, float] = None,
+                 blue_weights: dict[str, float] = None):
         self.draws = draws
         self.baseline = BaselineModel()
         self.xgb = XGBPredictor()
         self.lstm = LSTMPredictor()
-        self.ensemble = EnsembleModel(weights)
+        self.ensemble = EnsembleModel(weights, blue_weights)
         self._trained = False
         self._feat_cache = {}  # 特征缓存
         self.last_backtest = None  # 最近一次回测指标（训练时写入）

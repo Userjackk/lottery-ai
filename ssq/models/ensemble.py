@@ -15,12 +15,13 @@ def _has_arithmetic_pattern(reds: list[int]) -> bool:
 class EnsembleModel:
     """多模型加权融合"""
 
-    def __init__(self, weights: dict[str, float] = None):
+    def __init__(self, weights: dict[str, float] = None,
+                 blue_weights: dict[str, float] = None):
         # 注：降低 XGBoost 权重（对近期频率过拟合），提高 LSTM 和 Baseline 权重
         self.weights = weights or {"baseline": 0.25, "xgboost": 0.45, "lstm": 0.3}
         # 蓝球融合权重：三份独立回测中 XGBoost 蓝球一致最差（3-4%，低于理论6.25%），
         # 剔除后集成蓝球不再被稀释；红球融合保留 XGBoost（单模型最好）
-        self.blue_weights = {"baseline": 0.5, "xgboost": 0.0, "lstm": 0.5}
+        self.blue_weights = blue_weights or {"baseline": 0.5, "xgboost": 0.0, "lstm": 0.5}
 
     def combine(
         self,
