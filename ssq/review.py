@@ -252,3 +252,56 @@ def format_stats(out: dict, model: str = "fused") -> str:
             lines.append(f"    {name:10s} 红 {m['avg_red']:.2f}/6  蓝 {m['blue_rate']:.1f}%（{m['periods']} 期）")
     lines.append(f"  结论: {out['verdict']}")
     return "\n".join(lines)
+
+
+def _backtest_probs(draws: list[dict], i: int) -> dict:
+    from backtest import _predict_probs
+    return _predict_probs(draws, i, include_lstm=True)
+
+
+def backfill(draws: list[dict], n: int = 5) -> int:
+    """用滚动前进回测生成最近 n 期的验收台账（source=backfill）"""
+    from .models.ensemble import EnsembleModel
+
+    ens = EnsembleModel()
+    saved = 0
+    for i in range(max(0, len(draws) - n), len(draws)):
+        probs = _backtest_probs(draws, i)
+        red, blue = ens.combine(probs)
+        recs = ens.generate_recommendations(red, blue, n_sets=1)
+        recs[0].setdefault("style", "稳健型")
+        detail = {
+            "models": {name: {"red": [float(x) for x in r], "blue": [float(x) for x in b]}
+                       for name, (r, b) in probs.items()},
+            "fused": {"red": [float(x) for x in red], "blue": [float(x) for x in blue]},
+            "recommendations": recs,
+        }
+        save_prediction(draws[i]["draw_no"], "backfill", {"window_index": i}, detail)
+        saved += 1
+    review_pending(draws)
+    return saved
+
+
+def format_reviews(rows: list[dict], limit: int = 10) -> str:
+    if not rows:
+        return "暂无预测台账，请先运行: python main.py predict"
+    lines = []
+    for r in rows[:limit]:
+        if not r.get("review"):
+            lines.append(f"  第{r['draw_no']}期 [{r['source']}] 待开奖")
+            continue
+        rev = json.loads(r["review"])
+        fused = rev["fused"]
+        actual = rev["actual"]
+        models = " ".join(
+            f"{name} {p['red_hits']}/6"
+            for name, p in (rev.get("models") or {}).items()
+        )
+        missed = ",".join(str(n) for n in fused["missed_above_cut"]) or "无"
+        lines.append(
+            f"  第{r['draw_no']}期 [{r['source']}] 实际 红{' '.join(f'{n:02d}' for n in actual['red'])}"
+            f" 蓝{actual['blue']:02d} | 融合 {fused['red_hits']}/6 蓝"
+            f"{'中' if fused['blue_hit'] else '未中'}（第{fused['blue_rank']}顺位）"
+        )
+        lines.append(f"    切线上方遗漏: {missed} | 模型: {models}")
+    return "\n".join(lines)

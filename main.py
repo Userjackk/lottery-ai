@@ -85,6 +85,29 @@ def status():
 
 
 @cli.command()
+@click.option("--last", default=10, help="显示最近N期复盘")
+@click.option("--backfill", default=0, help="用滚动回测写入最近N期验收台账（不进统计）")
+def review(last, backfill):
+    """查看预测复盘（开奖后自动比对）"""
+    try:
+        init_db()
+        from ssq import review as rv
+        draws = get_all_draws()
+        if not draws:
+            click.echo("暂无数据，请先运行: python main.py init")
+            return
+        if backfill:
+            click.echo(f"正在回测生成 {backfill} 期验收台账...")
+            rv.backfill(draws, n=backfill)
+        reviewed = rv.review_pending(draws)
+        if reviewed:
+            click.echo(f"已复盘 {reviewed} 期")
+        click.echo(rv.format_reviews(rv.get_prediction_rows(limit=last), limit=last))
+    except Exception as e:
+        _handle_error(e)
+
+
+@cli.command()
 @click.option("--since", default=None, help="只统计该期号及之后（如 2026150）")
 @click.option("--model", default="fused", help="统计口径: fused/baseline/xgboost/lstm")
 def stats(since, model):
