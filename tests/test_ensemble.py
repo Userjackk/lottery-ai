@@ -34,10 +34,11 @@ def test_ensemble_recommendations_range():
 
     for _ in range(20):
         recs = ens.generate_recommendations(red_probs, blue_probs, n_sets=3)
-        assert len(recs) == 3
+        assert len(recs) == 1, "每期固定唯一一注"
         for rec in recs:
             assert len(rec["red"]) == 6
             assert all(1 <= r <= 33 for r in rec["red"]), f"红球超出范围: {rec['red']}"
+            assert rec["red"] == sorted(rec["red"])
             assert 1 <= rec["blue"] <= 16, f"蓝球超出范围: {rec['blue']}"
 
 

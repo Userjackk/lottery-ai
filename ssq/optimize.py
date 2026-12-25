@@ -9,6 +9,7 @@ import numpy as np
 from . import db
 from .models.ensemble import EnsembleModel
 from .tuning import load_tuning, resolve_weights, write_tuning
+from .config import MODEL_VERSION, FEATURE_VERSION, FUSION_CONFIG_VERSION
 
 GATE_P = 0.05
 RED_TOP = 6
@@ -27,7 +28,7 @@ CANDIDATES = [
 GATE_ALPHA = GATE_P / (len(CANDIDATES) * 2)
 
 
-def sign_permutation_pvalue(diffs, n_perm: int = 10000, seed: int = 42) -> float:
+def sign_permutation_pvalue(diffs, n_perm: int = 100000, seed: int = 42) -> float:
     """单侧符号置换检验：P(置换均值 >= 观测均值)"""
     d = np.asarray(diffs, dtype=float)
     if d.size == 0:
@@ -69,13 +70,14 @@ def fuse_model_probs(probs_t, mask_t, weights) -> np.ndarray:
 
 
 def score_weights(names, red, red_mask, blue, blue_mask,
-                  actual_red, actual_blue, red_w, blue_w):
-    """在回测 dump 上按给定权重逐期评分，返回 (红命中列表, 蓝命中列表)"""
+                  actual_red, actual_blue, red_w, blue_w, lo=0, hi=None):
+    """在回测 dump 的指定时间段上按给定权重逐期评分，返回 (红命中列表, 蓝命中列表)"""
     rw = np.array([red_w.get(n, 0.0) for n in names])
     bw = np.array([blue_w.get(n, 0.0) for n in names])
+    hi = len(actual_red) if hi is None else hi
 
     red_hits, blue_hits = [], []
-    for t in range(len(actual_red)):
+    for t in range(lo, hi):
         p = fuse_model_probs(red[t], red_mask[t] & (rw > 0), rw)
         # 并列时按号码升序，与生产取注/复盘同口径
         top6 = np.lexsort((np.arange(p.size), -p))[:RED_TOP]
@@ -105,22 +107,54 @@ def run(window: int = 150, apply: bool = False) -> dict:
     finally:
         os.unlink(tmp.name)
 
+    from .significance import paired_comparison, hypergeometric_pvalue, binomial_pvalue, bonferroni
+
     defaults = EnsembleModel()
     inc_red, inc_blue = resolve_weights(None, load_tuning())
     inc_red = inc_red or defaults.weights
     inc_blue = inc_blue or defaults.blue_weights
-    inc_scores = score_weights(names, red, rm, blue, bm, ar, ab, inc_red, inc_blue)
+
+    # 独立时间段：前 70% 选权重，后 30%（至少 20 期）确认；同一批样本不既选权重又作最终证明
+    n = len(ar)
+    n_val = max(20, int(n * 0.3)) if n >= 60 else n // 2
+    n_sel = n - n_val
+    if n_sel < 20 or n_val < 10:
+        raise RuntimeError(f"回测样本不足以切分选择/验证集: n={n}")
+    inc_sel = score_weights(names, red, rm, blue, bm, ar, ab, inc_red, inc_blue, 0, n_sel)
+    inc_val = score_weights(names, red, rm, blue, bm, ar, ab, inc_red, inc_blue, n_sel, n)
+    VAL_ALPHA = 0.025
 
     results = []
     best_red = best_blue = None
     for label, rw, bw in CANDIDATES:
-        scores = score_weights(names, red, rm, blue, bm, ar, ab, rw, bw)
-        gate = gate_dimension(inc_scores, scores)
-        results.append({"candidate": label, "gate": gate, "weights": {"red": rw, "blue": bw}})
-        if gate["red"] and (best_red is None or gate["red"]["effect"] > best_red[0]["gate"]["red"]["effect"]):
-            best_red = (results[-1], rw)
-        if gate["blue"] and (best_blue is None or gate["blue"]["effect"] > best_blue[0]["gate"]["blue"]["effect"]):
-            best_blue = (results[-1], bw)
+        scores = score_weights(names, red, rm, blue, bm, ar, ab, rw, bw, 0, n_sel)
+        gate = gate_dimension(inc_sel, scores)
+        val_scores = score_weights(names, red, rm, blue, bm, ar, ab, rw, bw, n_sel, n)
+        red_val = paired_comparison([c - b for b, c in zip(inc_val[0], val_scores[0])])
+        blue_val = paired_comparison([c - b for b, c in zip(inc_val[1], val_scores[1])])
+        red_passed = bool(gate["red"] and red_val["mean_diff"] > 0 and red_val["p_value"] < VAL_ALPHA)
+        blue_passed = bool(gate["blue"] and blue_val["mean_diff"] > 0 and blue_val["p_value"] < VAL_ALPHA)
+        # 相对随机基准的独立结论（验证集）
+        red_rand_p = hypergeometric_pvalue(len(val_scores[0]), int(sum(val_scores[0])))
+        blue_rand_p = binomial_pvalue(len(val_scores[1]), int(sum(val_scores[1])))
+        entry = {
+            "candidate": label, "gate": gate, "weights": {"red": rw, "blue": bw},
+            "validation": {
+                "red": {**red_val, "passed": red_passed},
+                "blue": {**blue_val, "passed": blue_passed},
+            },
+            "vs_random": {
+                "red_p_adjusted": bonferroni(red_rand_p, 2),
+                "blue_p_adjusted": bonferroni(blue_rand_p, 2),
+                "red_better": bonferroni(red_rand_p, 2) < 0.05,
+                "blue_better": bonferroni(blue_rand_p, 2) < 0.05,
+            },
+        }
+        results.append(entry)
+        if red_passed and (best_red is None or red_val["mean_diff"] > best_red[0]["validation"]["red"]["mean_diff"]):
+            best_red = (entry, rw)
+        if blue_passed and (best_blue is None or blue_val["mean_diff"] > best_blue[0]["validation"]["blue"]["mean_diff"]):
+            best_blue = (entry, bw)
 
     adopted = None
     if best_red or best_blue:
@@ -129,8 +163,17 @@ def run(window: int = 150, apply: bool = False) -> dict:
             "blue": best_blue[1] if best_blue else inc_blue,
             "adopted_at": datetime.now().isoformat(timespec="seconds"),
             "window": window,
+            "model_version": MODEL_VERSION,
+            "feature_version": FEATURE_VERSION,
+            "fusion_config_version": f"{FUSION_CONFIG_VERSION}+{datetime.now().strftime('%Y%m%d%H%M%S')}",
+            "selection_periods": n_sel,
+            "validation_periods": n_val,
+            "seed": 42,
+            "n_perm": 100000,
             "red_gate": best_red[0]["gate"]["red"] if best_red else None,
             "blue_gate": best_blue[0]["gate"]["blue"] if best_blue else None,
+            "red_validation": best_red[0]["validation"]["red"] if best_red else None,
+            "blue_validation": best_blue[0]["validation"]["blue"] if best_blue else None,
         }
 
     with db.get_conn() as conn:

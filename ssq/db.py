@@ -39,15 +39,19 @@ def init_db():
                 pickle     BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS predictions (
-                id              INTEGER PRIMARY KEY AUTOINCREMENT,
-                draw_no         TEXT NOT NULL,
-                created_at      TEXT NOT NULL,
-                source          TEXT NOT NULL DEFAULT 'live',
-                config          TEXT NOT NULL,
-                models          TEXT NOT NULL,
-                fused           TEXT NOT NULL,
-                recommendations TEXT NOT NULL,
-                review          TEXT
+                id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+                draw_no                 TEXT NOT NULL,
+                created_at              TEXT NOT NULL,
+                source                  TEXT NOT NULL DEFAULT 'live',
+                config                  TEXT NOT NULL,
+                models                  TEXT NOT NULL,
+                fused                   TEXT NOT NULL,
+                recommendations         TEXT NOT NULL,
+                review                  TEXT,
+                model_version           TEXT,
+                feature_version         TEXT,
+                fusion_config_version   TEXT,
+                run_id                  TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_predictions_draw ON predictions(draw_no);
             CREATE INDEX IF NOT EXISTS idx_predictions_source ON predictions(source);
@@ -59,6 +63,11 @@ def init_db():
                 adopted    TEXT NOT NULL
             );
         """)
+        # 旧库增量迁移：补齐 predictions 版本追溯列（幂等）
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(predictions)")}
+        for col in ("model_version", "feature_version", "fusion_config_version", "run_id"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE predictions ADD COLUMN {col} TEXT")
 
 
 def insert_draws(draws: list[dict]) -> int:

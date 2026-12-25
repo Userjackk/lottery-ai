@@ -12,16 +12,17 @@ def _make_red_probs(favored: list[int]) -> np.ndarray:
 
 
 def test_generate_with_constraints_produces_valid_reds():
-    """加约束后生成的红球应满足基本规则"""
+    """单注规则：不再做约束采样，固定输出一注有效号码"""
     ens = EnsembleModel(weights={"baseline": 1.0})
     red_probs = np.ones(RED_MAX) / RED_MAX
     blue_probs = np.ones(16) / 16
     recs = ens.generate_recommendations(red_probs, blue_probs, n_sets=3, draws=[])
-    assert len(recs) == 3
+    assert len(recs) == 1
     for r in recs:
         reds = r["red"]
         assert len(reds) == RED_COUNT
         assert len(set(reds)) == RED_COUNT
+        assert reds == sorted(reds)
         assert all(1 <= x <= RED_MAX for x in reds)
         assert 1 <= r["blue"] <= 16
 

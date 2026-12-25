@@ -7,9 +7,9 @@ from .models.lstm_model import LSTMPredictor, build_lstm_input
 from .models.ensemble import EnsembleModel
 from . import db
 
-# 缓存键 v2：区别于对齐修复前的旧口径缓存（旧模型特征/标签错位，不得复用）
-XGB_CACHE_KEY = "xgb_v2"
-LSTM_CACHE_KEY = "lstm_v2"
+# 缓存键 v3：features_2.0.0 特征定义变更后旧缓存不得复用
+XGB_CACHE_KEY = "xgb_v3"
+LSTM_CACHE_KEY = "lstm_v3"
 
 
 class Predictor:
@@ -183,17 +183,17 @@ class Predictor:
         return predictions
 
     def predict_detail(self, n: int = 1) -> dict:
-        """生成推荐及完整概率明细（models 供台账与复盘使用）"""
+        """生成唯一单注推荐及完整概率明细（models 供台账与复盘使用；n 参数兼容保留，忽略）"""
         if not self._trained:
             raise RuntimeError("模型未训练，请先调用 train() 或 load_or_train()")
 
         X_next = build_next_features(self.draws)
         predictions = self._collect_predictions(X_next)
         red_final, blue_final = self.ensemble.combine(predictions)
-        recs = self.ensemble.generate_recommendations(red_final, blue_final, n_sets=n)
-        styles = ["稳健型", "均衡型", "搏冷型", "避热型"]
-        for i, rec in enumerate(recs):
-            rec.setdefault("style", styles[i] if i < len(styles) else f"方案{i + 1}")
+        recs = self.ensemble.generate_recommendations(red_final, blue_final)
+        if len(recs) != 1:
+            raise RuntimeError("每期只能生成一注")
+        recs[0].setdefault("style", "唯一单注")
 
         return {
             "models": {
@@ -207,9 +207,9 @@ class Predictor:
             "recommendations": recs,
         }
 
-    def predict(self, n: int = 3) -> list[dict]:
-        """生成n组推荐号码"""
-        return self.predict_detail(n)["recommendations"]
+    def predict(self, n: int = 1) -> list[dict]:
+        """返回唯一单注推荐（n 参数兼容保留，忽略）"""
+        return self.predict_detail(1)["recommendations"]
 
     def tune(self, n_trials: int = 50) -> dict:
         """用 Optuna 搜索 XGBoost 最优超参数"""

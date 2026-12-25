@@ -145,11 +145,10 @@ def optimize(window, apply):
 
 
 @cli.command()
-@click.option("--count", default=1, help="生成N组推荐（1-4，风格：稳健/均衡/搏冷/避热）")
 @click.option("--no-train", is_flag=True, help="跳过自动训练")
 @click.option("--weights", default=None, help="模型权重，格式: baseline=0.2,xgboost=0.6,lstm=0.2")
-def predict(count, no_train, weights):
-    """生成预测推荐号码"""
+def predict(no_train, weights):
+    """生成唯一单注预测（红球 Top6 + 蓝球 Top1）"""
     try:
         init_db()
         # 自动检查并抓取缺失的开奖数据
@@ -187,19 +186,22 @@ def predict(count, no_train, weights):
         reviewed = review.review_pending(draws)
         if reviewed:
             click.echo(f"已复盘 {reviewed} 期预测")
-        detail = p.predict_detail(n=count)
+        detail = p.predict_detail()
         preds = detail["recommendations"]
         next_no = get_next_draw_number()
-        if count == 1:
-            click.echo(rpt.format_prediction_single(preds[0], next_no))
-        else:
-            click.echo(rpt.format_predictions(preds, next_no))
+        click.echo(rpt.format_prediction_single(preds[0], next_no))
+        from ssq.config import MODEL_VERSION, FEATURE_VERSION, FUSION_CONFIG_VERSION, TRAINING_CONFIG_VERSION
         review.save_prediction(next_no, "live", {
             "weights": p.ensemble.weights,
             "blue_weights": p.ensemble.blue_weights,
             "trained_on": draws[-1]["draw_no"],
+            "model_version": MODEL_VERSION,
+            "feature_version": FEATURE_VERSION,
+            "training_config_version": TRAINING_CONFIG_VERSION,
+            "fusion_config_version": FUSION_CONFIG_VERSION,
+            "run_id": f"local-live:{next_no}:{draws[-1]['draw_no']}",
         }, detail)
-        click.echo(f"已记录预测台账（目标第 {next_no} 期）")
+        click.echo(f"已记录预测台账（目标第 {next_no} 期，唯一单注）")
     except Exception as e:
         _handle_error(e)
 

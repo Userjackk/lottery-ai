@@ -9,7 +9,7 @@ def test_backfill_marks_source(tmp_path, monkeypatch):
     monkeypatch.setattr(dbmod, "DB_PATH", tmp_path / "t.db")
     dbmod.init_db()
     draws = [{"draw_no": f"202614{i}", "date": "2026-12-22",
-              "red1": i, "red2": 2, "red3": 3, "red4": 4, "red5": 5, "red6": 6, "blue": 7}
+              "red1": 1, "red2": 2, "red3": 3, "red4": 4, "red5": 5, "red6": 6, "blue": 7}
              for i in (1, 2, 3)]
     fake = {"baseline": (np.full(33, 1 / 33), np.full(16, 1 / 16))}
     import ssq.review as rev

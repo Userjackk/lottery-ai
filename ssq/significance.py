@@ -11,6 +11,61 @@ from scipy import stats
 
 from .config import RED_MAX, RED_COUNT, BLUE_MAX
 
+RED_RANDOM_MEAN = RED_COUNT * RED_COUNT / RED_MAX  # 36/33
+BLUE_RANDOM_HIT = 1 / BLUE_MAX
+MULTIPLE_TESTS = 2  # 红球/蓝球两个主要终点
+
+
+def bonferroni(p: float, tests: int = MULTIPLE_TESTS) -> float:
+    """Bonferroni 多重检验校正（红蓝两终点默认 ×2）"""
+    if p is None or not np.isfinite(p):
+        return 1.0
+    return float(min(1.0, max(0.0, float(p)) * tests))
+
+
+def mean_ci(values, z: float = 1.96) -> dict:
+    """均值与 95% 置信区间（正态近似）"""
+    arr = np.asarray([v for v in values if np.isfinite(v)], dtype=float)
+    n = len(arr)
+    if n == 0:
+        return {"n": 0, "mean": 0.0, "sd": 0.0, "se": 0.0, "low": 0.0, "high": 0.0}
+    mean = float(arr.mean())
+    sd = float(arr.std(ddof=1)) if n > 1 else 0.0
+    se = sd / np.sqrt(n)
+    return {"n": n, "mean": mean, "sd": sd, "se": float(se),
+            "low": mean - z * se, "high": mean + z * se}
+
+
+def sign_flip_pvalue(diffs, n_perm: int = 100000, seed: int = 42) -> float:
+    """配对差值单侧符号翻转检验（观察均值 > 0）
+
+    前提：配对差值分布近似对称，零假设下符号可交换；记录 seed 与置换次数保证可复现。
+    """
+    d = np.asarray([v for v in diffs if np.isfinite(v)], dtype=float)
+    if d.size == 0:
+        return 1.0
+    observed = float(d.mean())
+    if observed <= 0:
+        return 1.0
+    rng = np.random.default_rng(seed)
+    signs = rng.choice([-1.0, 1.0], size=(n_perm, d.size))
+    means = (signs * d[None, :]).mean(axis=1)
+    count = int(np.sum(means >= observed))
+    return float((count + 1) / (n_perm + 1))
+
+
+def paired_comparison(diffs, n_perm: int = 100000, seed: int = 42) -> dict:
+    """逐期配对差值统计：均值、CI、校正后 p 值"""
+    ci = mean_ci(diffs)
+    p = sign_flip_pvalue(diffs, n_perm=n_perm, seed=seed)
+    return {
+        "periods": ci["n"],
+        "mean_diff": ci["mean"],
+        "ci95": [ci["low"], ci["high"]],
+        "p_value": p,
+        "p_value_adjusted": bonferroni(p, 2),
+    }
+
 
 def hypergeometric_pvalue(total_draws: int, total_hits: int) -> float:
     """红球总命中数的超几何精确 p 值（P(X >= total_hits)）
@@ -63,18 +118,22 @@ def permutation_pvalue(pred_reds: list[set], actual_reds: list[set],
 
 def format_significance(red_p: float, blue_p: float, perm_p: float,
                         total_draws: int) -> str:
-    """格式化显著性结论"""
+    """格式化显著性结论（红蓝两终点进行多重检验校正）"""
+    red_adj = bonferroni(red_p, 2)
+    blue_adj = bonferroni(blue_p, 2)
+
     def _judge(p: float) -> str:
-        return "显著优于随机" if p < 0.05 else "在噪声范围内"
+        return "显著优于随机" if p < 0.05 else "未发现显著证据（噪声范围内）"
 
     lines = [
         "",
         "=" * 55,
         "【显著性检验】",
         "=" * 55,
-        f"  红球超几何检验: p={red_p:.4f} ({_judge(red_p)})",
-        f"  蓝球二项检验:   p={blue_p:.4f} ({_judge(blue_p)})",
+        f"  红球超几何检验: p={red_p:.4f} 校正p={red_adj:.4f} ({_judge(red_adj)})",
+        f"  蓝球二项检验:   p={blue_p:.4f} 校正p={blue_adj:.4f} ({_judge(blue_adj)})",
         f"  置换检验:       p={perm_p:.4f} ({_judge(perm_p)})",
-        f"  样本: {total_draws}期 | p<0.05 才认为不是噪声",
+        f"  样本: {total_draws}期 | 红蓝主要终点 Bonferroni 校正（×2），校正 p<0.05 才认为不是噪声",
+        "  注意：未发现显著证据 ≠ 证明没有预测能力；30期仅为最低展示门槛，不构成统计功效保证。",
     ]
     return "\n".join(lines)
