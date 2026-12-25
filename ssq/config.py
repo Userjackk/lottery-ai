@@ -5,6 +5,13 @@ RED_MAX = 33
 BLUE_MAX = 16
 RED_COUNT = 6
 
+# AICP 2.0 版本与训练配置标识（与 cf-worker 对齐）
+MODEL_VERSION = "aicp_2.0.0"
+FEATURE_VERSION = "features_2.0.0"
+TRAINING_CONFIG_VERSION = "train_2.0.0"
+FUSION_CONFIG_VERSION = "fusion_2.0.0"
+FEATURE_BINS = 32
+
 # 路径
 PROJECT_ROOT = Path(__file__).parent.parent
 DATA_DIR = PROJECT_ROOT / "data"

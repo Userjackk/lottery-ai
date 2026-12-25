@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from .config import DB_PATH, DATA_DIR
 from .validation import validate_draw
 
@@ -37,7 +38,36 @@ def init_db():
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 pickle     BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS predictions (
+                id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+                draw_no                 TEXT NOT NULL,
+                created_at              TEXT NOT NULL,
+                source                  TEXT NOT NULL DEFAULT 'live',
+                config                  TEXT NOT NULL,
+                models                  TEXT NOT NULL,
+                fused                   TEXT NOT NULL,
+                recommendations         TEXT NOT NULL,
+                review                  TEXT,
+                model_version           TEXT,
+                feature_version         TEXT,
+                fusion_config_version   TEXT,
+                run_id                  TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_predictions_draw ON predictions(draw_no);
+            CREATE INDEX IF NOT EXISTS idx_predictions_source ON predictions(source);
+            CREATE TABLE IF NOT EXISTS optimization_runs (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                window     INTEGER NOT NULL,
+                candidates TEXT NOT NULL,
+                adopted    TEXT NOT NULL
+            );
         """)
+        # 旧库增量迁移：补齐 predictions 版本追溯列（幂等）
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(predictions)")}
+        for col in ("model_version", "feature_version", "fusion_config_version", "run_id"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE predictions ADD COLUMN {col} TEXT")
 
 
 def insert_draws(draws: list[dict]) -> int:
@@ -102,10 +132,30 @@ def load_model(name: str) -> tuple[str, bytes] | None:
         return (row["trained_on"], row["pickle"]) if row else None
 
 
-def get_next_draw_number() -> str:
-    latest = get_latest_draw_number()
-    if not latest:
-        return ""
-    year = int(latest[:4])
-    seq = int(latest[4:]) + 1
+def next_draw_number(latest_no: str, latest_date: str) -> str:
+    """按开奖日历（周二/四/日 21:15）推断下一期期号，跨年重新编号
+
+    与 cf-worker/src/index.js 的 nextDrawNo 同口径。
+    """
+    year = int(latest_no[:4])
+    seq = int(latest_no[4:]) + 1
+    try:
+        d = datetime.strptime(latest_date, "%Y-%m-%d").replace(hour=21, minute=15)
+    except (ValueError, TypeError):
+        return f"{year}{seq:03d}"
+    draw_days = [1, 3, 6]  # 周一=0：周二/周四/周日
+    add = min(((x - d.weekday()) % 7) or 7 for x in draw_days)
+    nxt = d + timedelta(days=add)
+    if nxt.year != year:
+        return f"{nxt.year}001"
     return f"{year}{seq:03d}"
+
+
+def get_next_draw_number() -> str:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT draw_no, date FROM draws ORDER BY draw_no DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        return ""
+    return next_draw_number(row["draw_no"], row["date"])

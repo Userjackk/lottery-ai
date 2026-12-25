@@ -135,6 +135,37 @@ def main():
         w_str = " ".join(f"{m}={w_map.get(m, 0):.2f}" for m in names)
         print(f"  {label:10s} 红{avg_red:.3f} 蓝{avg_blue:.1f}%  [{w_str}]")
 
+    # 独立验证集显著性（相对默认权重 + 相对随机基准，红蓝 Bonferroni 校正）
+    from ssq.significance import paired_comparison, hypergeometric_pvalue, binomial_pvalue, bonferroni
+
+    def _val_hits(w_map):
+        rh, bh = [], []
+        rw = np.array([w_map.get(m, 0.0) for m in names])
+        red_n = _normalize(red, red_mask)
+        blue_n = _normalize(blue, blue_mask)
+        for t in range(half, n):
+            p = (rw[:, None] * red_n[t] * red_mask[t][:, None]).sum(axis=0)
+            p = p / p.sum() if p.sum() > 0 else p
+            top6 = np.argsort(p)[-6:]
+            rh.append(int(actual_red[t][top6].astype(bool).sum()))
+            pb = (rw[:, None] * blue_n[t] * blue_mask[t][:, None]).sum(axis=0)
+            pb = pb / pb.sum() if pb.sum() > 0 else pb
+            bh.append(1 if int(np.argmax(pb)) + 1 == actual_blue[t] else 0)
+        return rh, bh
+
+    default_map = {m: w for m, w in zip(names, [0.25, 0.45, 0.3][:k])}
+    inc_rh, inc_bh = _val_hits(default_map)
+    best_rh, best_bh = _val_hits(best_map)
+    red_paired = paired_comparison([c - b for b, c in zip(inc_rh, best_rh)])
+    blue_paired = paired_comparison([c - b for b, c in zip(inc_bh, best_bh)])
+    red_rand = bonferroni(hypergeometric_pvalue(len(best_rh), int(sum(best_rh))), 2)
+    blue_rand = bonferroni(binomial_pvalue(len(best_bh), int(sum(best_bh))), 2)
+    print("\n独立验证集显著性（搜索TOP1 vs 默认；100000 次符号置换，seed=42，Bonferroni×2）:")
+    print(f"  相对默认: 红 差值{red_paired['mean_diff']:+.3f} 校正p={red_paired['p_value_adjusted']:.4f}"
+          f" | 蓝 差值{blue_paired['mean_diff']:+.3f} 校正p={blue_paired['p_value_adjusted']:.4f}")
+    print(f"  相对随机: 红 校正p={red_rand:.4f} | 蓝 校正p={blue_rand:.4f}"
+          "（未发现显著证据≠证明没有预测能力；30期仅为最低展示门槛）")
+
     # 最优权重下：排名融合 vs 加权平均（验证集）
     best_map = combos[0][2]
     print("\n融合规则对比（验证集, 搜索TOP1权重）:")

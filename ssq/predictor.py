@@ -7,22 +7,24 @@ from .models.lstm_model import LSTMPredictor, build_lstm_input
 from .models.ensemble import EnsembleModel
 from . import db
 
-# 缓存键 v2：区别于对齐修复前的旧口径缓存（旧模型特征/标签错位，不得复用）
-XGB_CACHE_KEY = "xgb_v2"
-LSTM_CACHE_KEY = "lstm_v2"
+# 缓存键 v3：features_2.0.0 特征定义变更后旧缓存不得复用
+XGB_CACHE_KEY = "xgb_v3"
+LSTM_CACHE_KEY = "lstm_v3"
 
 
 class Predictor:
     """预测编排器：加载数据 → 训练 → 预测 → 推荐"""
 
-    def __init__(self, draws: list[dict], weights: dict[str, float] = None):
+    def __init__(self, draws: list[dict], weights: dict[str, float] = None,
+                 blue_weights: dict[str, float] = None):
         self.draws = draws
         self.baseline = BaselineModel()
         self.xgb = XGBPredictor()
         self.lstm = LSTMPredictor()
-        self.ensemble = EnsembleModel(weights)
+        self.ensemble = EnsembleModel(weights, blue_weights)
         self._trained = False
         self._feat_cache = {}  # 特征缓存
+        self.last_backtest = None  # 最近一次回测指标（训练时写入）
 
     def _get_features(self):
         """获取特征矩阵（带缓存）"""
@@ -149,6 +151,18 @@ class Predictor:
         print(f"  蓝球命中率: {blue_hits.mean()*100:.1f}% (理论期望: {100/16:.1f}%)")
         print()
 
+        self.last_backtest = {
+            "window": len(X_test),
+            "red_avg_hits": round(float(red_hits.mean()), 2),
+            "red_expected": round(6 * 6 / 33, 2),
+            "red_dist": {str(k): int(np.sum(red_hits == k)) for k in range(0, 3)},
+            "red_3plus": int(np.sum(red_hits >= 3)),
+            "blue_hit_rate": round(float(blue_hits.mean()) * 100, 1),
+            "blue_expected": round(100 / 16, 1),
+            "trained_on": self.draws[-1]["draw_no"],
+        }
+        return self.last_backtest
+
     def _collect_predictions(self, X_next: np.ndarray) -> dict:
         """收集各模型预测概率；LSTM 不可用（未训练/torch缺失）时排除，不让 uniform 稀释融合"""
         predictions = {}
@@ -168,20 +182,34 @@ class Predictor:
 
         return predictions
 
-    def predict(self, n: int = 3) -> list[dict]:
-        """生成n组推荐号码"""
+    def predict_detail(self, n: int = 1) -> dict:
+        """生成唯一单注推荐及完整概率明细（models 供台账与复盘使用；n 参数兼容保留，忽略）"""
         if not self._trained:
             raise RuntimeError("模型未训练，请先调用 train() 或 load_or_train()")
 
-        # 下一期特征
         X_next = build_next_features(self.draws)
-
-        # 获取各模型预测并融合
         predictions = self._collect_predictions(X_next)
         red_final, blue_final = self.ensemble.combine(predictions)
+        recs = self.ensemble.generate_recommendations(red_final, blue_final)
+        if len(recs) != 1:
+            raise RuntimeError("每期只能生成一注")
+        recs[0].setdefault("style", "唯一单注")
 
-        # 生成推荐
-        return self.ensemble.generate_recommendations(red_final, blue_final, n_sets=n)
+        return {
+            "models": {
+                name: {"red": [float(x) for x in red], "blue": [float(x) for x in blue]}
+                for name, (red, blue) in predictions.items()
+            },
+            "fused": {
+                "red": [float(x) for x in red_final],
+                "blue": [float(x) for x in blue_final],
+            },
+            "recommendations": recs,
+        }
+
+    def predict(self, n: int = 1) -> list[dict]:
+        """返回唯一单注推荐（n 参数兼容保留，忽略）"""
+        return self.predict_detail(1)["recommendations"]
 
     def tune(self, n_trials: int = 50) -> dict:
         """用 Optuna 搜索 XGBoost 最优超参数"""

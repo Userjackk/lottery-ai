@@ -85,11 +85,70 @@ def status():
 
 
 @cli.command()
-@click.option("--count", default=1, help="生成N组推荐（默认1组）")
+@click.option("--last", default=10, help="显示最近N期复盘")
+@click.option("--backfill", default=0, help="用滚动回测写入最近N期验收台账（不进统计）")
+def review(last, backfill):
+    """查看预测复盘（开奖后自动比对）"""
+    try:
+        init_db()
+        from ssq import review as rv
+        draws = get_all_draws()
+        if not draws:
+            click.echo("暂无数据，请先运行: python main.py init")
+            return
+        if backfill:
+            click.echo(f"正在回测生成 {backfill} 期验收台账...")
+            rv.backfill(draws, n=backfill)
+        reviewed = rv.review_pending(draws)
+        if reviewed:
+            click.echo(f"已复盘 {reviewed} 期")
+        click.echo(rv.format_reviews(rv.get_prediction_rows(limit=last), limit=last))
+    except Exception as e:
+        _handle_error(e)
+
+
+@cli.command()
+@click.option("--since", default=None, help="只统计该期号及之后（如 2026150）")
+@click.option("--model", default="fused", help="统计口径: fused/baseline/xgboost/lstm")
+def stats(since, model):
+    """查看预测复盘统计与显著性"""
+    try:
+        init_db()
+        from ssq import review
+        draws = get_all_draws()
+        if not draws:
+            click.echo("暂无数据，请先运行: python main.py init")
+            return
+        review.review_pending(draws)
+        out = review.aggregate_stats(review.get_prediction_rows(limit=2000),
+                                     since=since, model=model)
+        click.echo(review.format_stats(out, model=model))
+    except Exception as e:
+        _handle_error(e)
+
+
+@cli.command()
+@click.option("--window", default=150, help="回测窗口期数（默认150）")
+@click.option("--apply", is_flag=True, help="通过守门才写入 data/tuning.json")
+def optimize(window, apply):
+    """候选权重评估与显著性守门"""
+    try:
+        init_db()
+        from ssq import optimize as opt
+        click.echo(f"正在滚动回测最近 {window} 期（含 LSTM，可能较慢）...")
+        report = opt.run(window=window, apply=apply)
+        click.echo(opt.format_report(report))
+        if apply and report["adopted"]:
+            click.echo("已写入 data/tuning.json")
+    except Exception as e:
+        _handle_error(e)
+
+
+@cli.command()
 @click.option("--no-train", is_flag=True, help="跳过自动训练")
 @click.option("--weights", default=None, help="模型权重，格式: baseline=0.2,xgboost=0.6,lstm=0.2")
-def predict(count, no_train, weights):
-    """生成预测推荐号码"""
+def predict(no_train, weights):
+    """生成唯一单注预测（红球 Top6 + 蓝球 Top1）"""
     try:
         init_db()
         # 自动检查并抓取缺失的开奖数据
@@ -116,16 +175,33 @@ def predict(count, no_train, weights):
                 w[k.strip()] = float(v)
 
         from ssq.predictor import Predictor
+        from ssq import review
+        from ssq.tuning import load_tuning, resolve_weights
         if not no_train:
             click.echo("正在加载/训练模型...")
-        p = Predictor(draws, weights=w)
+        red_w, blue_w = resolve_weights(w, load_tuning())
+        p = Predictor(draws, weights=red_w, blue_weights=blue_w)
+        click.echo(f"融合权重: 红 {red_w or '默认'} | 蓝 {blue_w or '默认'}")
         p.load_or_train()
-        preds = p.predict(n=count)
+        reviewed = review.review_pending(draws)
+        if reviewed:
+            click.echo(f"已复盘 {reviewed} 期预测")
+        detail = p.predict_detail()
+        preds = detail["recommendations"]
         next_no = get_next_draw_number()
-        if count == 1:
-            click.echo(rpt.format_prediction_single(preds[0], next_no))
-        else:
-            click.echo(rpt.format_predictions(preds, next_no))
+        click.echo(rpt.format_prediction_single(preds[0], next_no))
+        from ssq.config import MODEL_VERSION, FEATURE_VERSION, FUSION_CONFIG_VERSION, TRAINING_CONFIG_VERSION
+        review.save_prediction(next_no, "live", {
+            "weights": p.ensemble.weights,
+            "blue_weights": p.ensemble.blue_weights,
+            "trained_on": draws[-1]["draw_no"],
+            "model_version": MODEL_VERSION,
+            "feature_version": FEATURE_VERSION,
+            "training_config_version": TRAINING_CONFIG_VERSION,
+            "fusion_config_version": FUSION_CONFIG_VERSION,
+            "run_id": f"local-live:{next_no}:{draws[-1]['draw_no']}",
+        }, detail)
+        click.echo(f"已记录预测台账（目标第 {next_no} 期，唯一单注）")
     except Exception as e:
         _handle_error(e)
 

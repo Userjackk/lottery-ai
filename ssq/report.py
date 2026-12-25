@@ -96,42 +96,22 @@ def format_prediction_single(pred: dict, draw_no: str = "") -> str:
 
 
 def format_predictions(predictions: list[dict], draw_no: str = "") -> str:
-    """格式化预测推荐结果"""
+    """格式化预测结果（AICP 2.0 每期只有唯一单注）"""
     if not predictions:
         return "预测失败，请先训练模型: python main.py train"
-
-    style_names = {0: "稳健型", 1: "均衡型", 2: "搏冷型"}
-    style_reasons = {
-        0: "高频热号为主 + 遗漏回补",
-        1: "热冷搭配 + 区间均衡",
-        2: "遗漏回补 + 逆势搏冷",
-    }
-
-    lines = [
-        "=" * 45,
-        f"  双色球{'第' + draw_no + '期 ' if draw_no else ''}预测推荐",
-        "=" * 45,
-        "",
-    ]
-
-    for i, p in enumerate(predictions):
-        style = style_names.get(i, f"方案{i + 1}")
-        reason = style_reasons.get(i, "")
-        conf = p.get("confidence", 0)
-        stars = "*" * round(conf / 20) + "." * (5 - round(conf / 20))
-        reds = " ".join(f"{n:02d}" for n in sorted(p["red"]))
-        blue = f"{p['blue']:02d}"
-
-        lines.append(f"【方案{chr(65 + i)} · {style}】 综合置信度: {stars} ({conf:.0f}%)")
-        lines.append(f"  红球: {reds}")
-        lines.append(f"  蓝球: {blue}")
-        if reason:
-            lines.append(f"  理由: {reason}")
-        lines.append("")
-
-    lines.append("  [!] 彩票为随机事件，预测仅供参考娱乐")
-    lines.append("=" * 45)
-    return "\n".join(lines)
+    p = predictions[0]
+    reds = " ".join(f"{n:02d}" for n in sorted(p["red"]))
+    blue = f"{p['blue']:02d}"
+    title = f"第{draw_no}期 " if draw_no else ""
+    return (
+        "=" * 45 + "\n"
+        + f"  双色球{title}唯一单注预测\n"
+        + "=" * 45 + "\n"
+        + f"  红球: {reds}\n"
+        + f"  蓝球: {blue}\n"
+        + "  [!] 彩票为随机事件，预测仅供参考娱乐\n"
+        + "=" * 45
+    )
 
 
 def _fmt_nums(nums: list[int]) -> str:
